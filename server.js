@@ -3978,7 +3978,7 @@ function checarVoz() {
   const chave = st.apiKeyDefined ? '*** (definido)' : 'NAO DEFINIDO';
   const ffmpeg = st.ffmpeg ? 'acessivel' : 'NAO encontrado';
   const resumo = `ELEVENLABS_API_KEY: ${chave}. ffmpeg: ${ffmpeg}. Limites: ${st.maxChars} caracteres por recado, ` +
-    `${st.clientDailyLimit} recados por cliente/dia, ${st.dailyCharLimit} caracteres/dia.`;
+    `${st.clientDailyLimit} recados por cliente/dia, ${st.dailyCharLimit} caracteres/dia. Velocidade da fala: ${st.tempo}x.`;
   if (!st.enabled) {
     return diagResult(nome, true, `Desligado (VOICE_REPLIES_ENABLED diferente de true): a Ana responde so em texto. ${resumo}`);
   }
