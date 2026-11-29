@@ -130,6 +130,7 @@ O recurso vem **desligado**. Variáveis:
 | `VOICE_MAX_CHARS` | `600` | Acima disso (texto já normalizado) a resposta vai em texto |
 | `VOICE_CLIENT_DAILY_LIMIT` | `6` | Recados de voz por cliente, por dia |
 | `VOICE_DAILY_CHAR_LIMIT` | `2500` | Teto diário de caracteres enviados à ElevenLabs (1 crédito por caractere) |
+| `VOICE_TEMPO` | `1.2` | Velocidade da fala (0.8 a 1.5; `1.0` = sem aceleração). Acelera o áudio inteiro por igual, sem mudar o tom |
 
 - O dia vira à meia-noite de Brasília. O uso do dia fica gravado no Supabase (linha `VOICE#usage`).
 - Qualquer falha (chave, crédito, limite, conversão, envio) cai para a resposta em texto de sempre.

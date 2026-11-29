@@ -49,6 +49,19 @@ function parseLimit(v, padrao) {
   return Number(s);
 }
 
+// Velocidade da fala (filtro atempo do ffmpeg, que preserva o tom da voz).
+// 1.0 = sem aceleracao. Invalido ou fora de 0.8–1.5 cai para o padrao.
+const TEMPO_PADRAO = 1.2;
+const TEMPO_MIN = 0.8;
+const TEMPO_MAX = 1.5;
+
+function parseTempo(v, padrao = TEMPO_PADRAO) {
+  const s = String(v == null ? '' : v).trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s)) return padrao;
+  const n = Number(s);
+  return n >= TEMPO_MIN && n <= TEMPO_MAX ? n : padrao;
+}
+
 function loadVoiceConfig(env = process.env) {
   return {
     enabled: parseFlag(env.VOICE_REPLIES_ENABLED),
@@ -57,7 +70,8 @@ function loadVoiceConfig(env = process.env) {
     model: String(env.ELEVENLABS_MODEL || '').trim() || DEFAULT_MODEL,
     maxChars: parseLimit(env.VOICE_MAX_CHARS, 600),
     clientDailyLimit: parseLimit(env.VOICE_CLIENT_DAILY_LIMIT, 6),
-    dailyCharLimit: parseLimit(env.VOICE_DAILY_CHAR_LIMIT, 2500)
+    dailyCharLimit: parseLimit(env.VOICE_DAILY_CHAR_LIMIT, 2500),
+    tempo: parseTempo(env.VOICE_TEMPO)
   };
 }
 
@@ -523,9 +537,12 @@ function ffmpegAvailable(ffmpegPath = FFMPEG_STATIC_PATH) {
 }
 
 // MP3 -> OGG/Opus mono 48 kHz (formato de recado de voz do WhatsApp).
+// tempo: acelera o audio inteiro por igual (atempo); 1.0 nao aplica filtro.
 // Arquivos temporarios com nome unico, sempre apagados no final.
-async function convertMp3ToOggOpus(mp3Buffer, { ffmpegPath = FFMPEG_STATIC_PATH, spawn = childProcess.spawn, tmpDir = os.tmpdir() } = {}) {
+async function convertMp3ToOggOpus(mp3Buffer, { ffmpegPath = FFMPEG_STATIC_PATH, spawn = childProcess.spawn, tmpDir = os.tmpdir(), tempo = 1.0 } = {}) {
   if (!ffmpegPath) throw new VoiceError('ffmpeg_ausente', 'ffmpeg nao encontrado');
+  const velocidade = parseTempo(tempo, 1.0);
+  const filtroTempo = velocidade !== 1.0 ? ['-filter:a', `atempo=${velocidade}`] : [];
   const id = crypto.randomUUID();
   const entrada = path.join(tmpDir, `ana-voz-${id}.mp3`);
   const saida = path.join(tmpDir, `ana-voz-${id}.ogg`);
@@ -540,6 +557,7 @@ async function convertMp3ToOggOpus(mp3Buffer, { ffmpegPath = FFMPEG_STATIC_PATH,
         proc = spawn(ffmpegPath, [
           '-y', '-hide_banner', '-loglevel', 'error',
           '-i', entrada, '-vn', '-ac', '1', '-ar', '48000',
+          ...filtroTempo,
           '-c:a', 'libopus', '-b:a', '32k', '-vbr', 'on', '-application', 'voip',
           saida
         ], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -702,7 +720,8 @@ function createVoiceService(deps = {}) {
       model: config.model,
       maxChars: config.maxChars,
       clientDailyLimit: config.clientDailyLimit,
-      dailyCharLimit: config.dailyCharLimit
+      dailyCharLimit: config.dailyCharLimit,
+      tempo: config.tempo
     };
   }
 
@@ -734,7 +753,7 @@ function createVoiceService(deps = {}) {
       log.log(`[Voz] Sintetizando recado para ${to} (${chars} caracteres).`);
       const mp3 = await synthesizeSpeech(plano.spoken, { apiKey: config.apiKey, voiceId: config.voiceId, model: config.model, fetchFn });
       cobrado = true; // a ElevenLabs ja descontou os creditos deste texto
-      const ogg = await convertMp3ToOggOpus(mp3, { ffmpegPath, spawn });
+      const ogg = await convertMp3ToOggOpus(mp3, { ffmpegPath, spawn, tempo: config.tempo });
       await sendWhatsAppAudio(to, ogg, { ...whatsapp, fetchFn });
       await registrar(to, chars, true);
       log.log(`[Voz] Recado de voz enviado para ${to} (${chars} caracteres, ${ogg.length} bytes).`);
@@ -765,6 +784,7 @@ module.exports = {
   DEFAULT_VOICE_ID,
   DEFAULT_MODEL,
   loadVoiceConfig,
+  parseTempo,
   isAudioTranscript,
   diaBrasilia,
   numeroPorExtenso,

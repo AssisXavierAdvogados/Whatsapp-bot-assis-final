@@ -144,6 +144,61 @@ test('configuracao: flag desligada por padrao e defaults', () => {
   assert.equal(voice.loadVoiceConfig({ VOICE_MAX_CHARS: 'abc' }).maxChars, 600);
 });
 
+test('VOICE_TEMPO: padrao 1.2; invalido ou fora de 0.8–1.5 cai para 1.2', () => {
+  const tempo = (v) => voice.loadVoiceConfig(v === undefined ? {} : { VOICE_TEMPO: v }).tempo;
+  assert.equal(tempo(undefined), 1.2);
+  assert.equal(tempo('1.0'), 1);
+  assert.equal(tempo('1'), 1);
+  assert.equal(tempo('1.35'), 1.35);
+  assert.equal(tempo(' 1,1 '), 1.1); // virgula decimal
+  assert.equal(tempo('0.8'), 0.8);
+  assert.equal(tempo('1.5'), 1.5);
+  for (const v of ['', 'abc', '0.79', '1.51', '2', '0', '-1.2', '1.2x', 'NaN']) assert.equal(tempo(v), 1.2, v);
+});
+
+// ffmpeg de mentira: so registra os argumentos e grava a saida
+function spawnFalso(chamadas) {
+  return (cmd, args) => {
+    chamadas.push(args);
+    const proc = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.kill = () => {};
+    setImmediate(() => { fs.writeFileSync(args[args.length - 1], Buffer.alloc(1024, 1)); proc.emit('close', 0); });
+    return proc;
+  };
+}
+
+test('conversao: com tempo diferente de 1.0 entra o filtro atempo, antes de -c:a', async () => {
+  const chamadas = [];
+  await voice.convertMp3ToOggOpus(Buffer.from('mp3'), { ffmpegPath: process.execPath, spawn: spawnFalso(chamadas), tempo: 1.2 });
+  const args = chamadas[0];
+  const i = args.indexOf('-filter:a');
+  assert.ok(i > 0);
+  assert.equal(args[i + 1], 'atempo=1.2');
+  assert.ok(i < args.indexOf('-c:a'));
+  assert.ok(i > args.indexOf('-i'));
+});
+
+test('conversao: com tempo 1.0 (ou sem a opcao, ou invalido) nao ha filtro atempo', async () => {
+  for (const opts of [{ tempo: 1.0 }, { tempo: 1 }, {}, { tempo: 'abc' }, { tempo: 9 }]) {
+    const chamadas = [];
+    await voice.convertMp3ToOggOpus(Buffer.from('mp3'), { ffmpegPath: process.execPath, spawn: spawnFalso(chamadas), ...opts });
+    assert.ok(!chamadas[0].includes('-filter:a'), JSON.stringify(opts));
+    assert.ok(!chamadas[0].join(' ').includes('atempo'), JSON.stringify(opts));
+  }
+});
+
+test('servico: usa o VOICE_TEMPO configurado na conversao e mostra no status', async () => {
+  const padrao = harness();
+  await padrao.service.tryVoiceReply(CLIENTE, RESPOSTA);
+  assert.ok(padrao.calls.spawn[0].args.join(' ').includes('-filter:a atempo=1.2 -c:a libopus'));
+  assert.equal(padrao.service.status().tempo, 1.2);
+  const semAcelerar = harness({ env: { VOICE_TEMPO: '1.0' } });
+  await semAcelerar.service.tryVoiceReply(CLIENTE, RESPOSTA);
+  assert.ok(!semAcelerar.calls.spawn[0].args.includes('-filter:a'));
+  assert.equal(semAcelerar.service.status().tempo, 1);
+});
+
 test('o dia do teto vira a meia-noite de Brasilia, nao em UTC', () => {
   assert.equal(voice.diaBrasilia(new Date('2026-11-27T02:30:00Z')), '2026-11-26'); // 23h30 em Brasilia
   assert.equal(voice.diaBrasilia(new Date('2026-11-27T03:00:00Z')), '2026-11-27'); // meia-noite em Brasilia
@@ -407,6 +462,15 @@ test('conversao real com o ffmpeg-static: gera OGG/Opus mono 48 kHz pequeno', { 
   wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
   wav.write('data', 36); wav.writeUInt32LE(amostras * 2, 40);
   const ogg = await voice.convertMp3ToOggOpus(wav);
+  // com atempo=1.2 o ffmpeg de verdade aceita o filtro e o audio sai mais curto
+  const rapido = await voice.convertMp3ToOggOpus(wav, { tempo: 1.2 });
+  assert.equal(rapido.subarray(0, 4).toString('latin1'), 'OggS');
+  const duracao = (buf) => { // posicao (granule) da ultima pagina Ogg, em amostras de 48 kHz
+    const i = buf.lastIndexOf(Buffer.from('OggS'));
+    return Number(buf.readBigUInt64LE(i + 6)) / 48000;
+  };
+  const razao = duracao(ogg) / duracao(rapido);
+  assert.ok(razao > 1.1 && razao < 1.3, `razao de duracao ${razao}`);
   assert.equal(ogg.subarray(0, 4).toString('latin1'), 'OggS');
   assert.ok(ogg.includes(Buffer.from('OpusHead')));
   const head = ogg.indexOf(Buffer.from('OpusHead'));
